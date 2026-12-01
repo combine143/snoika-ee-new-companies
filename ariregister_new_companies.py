@@ -236,6 +236,8 @@ def download(url):
     print(f"downloading {url.rsplit('/', 1)[-1]} ...", file=sys.stderr)
     req = urllib.request.Request(url, headers={"User-Agent": "snoika-ee-new-companies/1.0"})
     with urllib.request.urlopen(req, timeout=300) as resp, open(tmp.name, "wb") as out:
+        print(f"  Last-Modified: {resp.headers.get('Last-Modified')} | Date: {resp.headers.get('Date')}",
+              file=sys.stderr)
         shutil.copyfileobj(resp, out)
     return tmp.name
 
