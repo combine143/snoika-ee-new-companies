@@ -33,6 +33,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import unicodedata
 import urllib.request
 import zipfile
@@ -230,16 +231,44 @@ def pick(rec, codes, forms, cutoff, exclude=()):
     }
 
 
-def download(url):
-    tmp = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
-    tmp.close()
-    print(f"downloading {url.rsplit('/', 1)[-1]} ...", file=sys.stderr)
-    req = urllib.request.Request(url, headers={"User-Agent": "snoika-ee-new-companies/1.0"})
-    with urllib.request.urlopen(req, timeout=300) as resp, open(tmp.name, "wb") as out:
-        print(f"  Last-Modified: {resp.headers.get('Last-Modified')} | Date: {resp.headers.get('Date')}",
-              file=sys.stderr)
-        shutil.copyfileobj(resp, out)
-    return tmp.name
+def download(url, attempts=5):
+    """Download a zip; retry when the registry returns a broken/non-zip body
+    (it happens while the daily files are being refreshed)."""
+    name = url.rsplit("/", 1)[-1]
+    last = ""
+    for i in range(1, attempts + 1):
+        tmp = tempfile.NamedTemporaryFile(suffix=".zip", delete=False)
+        tmp.close()
+        print(f"downloading {name} (attempt {i}/{attempts}) ...", file=sys.stderr)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "snoika-ee-new-companies/1.0"})
+            with urllib.request.urlopen(req, timeout=300) as resp, open(tmp.name, "wb") as out:
+                print(f"  HTTP {resp.status} | Content-Type: {resp.headers.get('Content-Type')} | "
+                      f"Content-Length: {resp.headers.get('Content-Length')} | "
+                      f"Last-Modified: {resp.headers.get('Last-Modified')} | Date: {resp.headers.get('Date')}",
+                      file=sys.stderr)
+                shutil.copyfileobj(resp, out)
+        except Exception as e:  # network error, HTTP error, timeout
+            last = f"{type(e).__name__}: {e}"
+        else:
+            size = os.path.getsize(tmp.name)
+            if zipfile.is_zipfile(tmp.name):
+                try:
+                    with zipfile.ZipFile(tmp.name) as zf:
+                        first_json(zf)
+                    print(f"  ok, {size} bytes", file=sys.stderr)
+                    return tmp.name
+                except Exception as e:
+                    last = f"corrupt zip ({size} bytes): {e}"
+            else:
+                with open(tmp.name, "rb") as fh:
+                    head = fh.read(200)
+                last = f"not a zip ({size} bytes), starts with: {head!r}"
+        print(f"  failed: {last}", file=sys.stderr)
+        os.unlink(tmp.name)
+        if i < attempts:
+            time.sleep(30 * i)
+    sys.exit(f"could not download a valid {name} after {attempts} attempts: {last}")
 
 
 def first_json(zf):
